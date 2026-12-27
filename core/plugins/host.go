@@ -26,6 +26,11 @@ type Host interface {
 	StorageSet(ctx context.Context, key, value string) error
 	StorageDelete(ctx context.Context, key string) error
 	MailGet(ctx context.Context, id int64) (MailMessage, error)
+	// MailAttachmentText is the text of message id's index-th attachment (as
+	// MailGet lists them), for a text/* one of at most MaxAttachmentText bytes.
+	// With wait false, one not on this device yet is ErrNotReady: the host
+	// downloads it on its own and reloads the plugins' cards once it has it.
+	MailAttachmentText(ctx context.Context, id int64, index int, wait bool) (string, error)
 	MailSearch(ctx context.Context, q string, limit int) ([]MailSummary, error)
 	MailSetFlags(ctx context.Context, ids []int64, add, remove []string) error
 	MailMove(ctx context.Context, ids []int64, folderID int64) error
@@ -39,20 +44,21 @@ type Host interface {
 
 // Host-side data limits.
 const (
-	MaxBodyBytes     = 256 << 10 // each of a message's text and html, as a plugin gets it
-	MaxStorageValue  = 64 << 10
-	MaxStorageTotal  = 1 << 20  // keys and values of one plugin
-	MaxLLMBytes      = 64 << 10 // llm.complete prompt and answer; llm.decide input and question text
-	MaxQuestions     = 128      // per llm.decide call: rejected beyond, never split
-	MaxFetchBody     = 1 << 20
-	maxSearch        = 50
-	defaultSearch    = 20
-	EventReceived    = "message.received"
-	EventBeforeSend  = "message.beforeSend"
-	permMailRead     = "mail:read"
-	permMailWrite    = "mail:write"
-	permLLM          = "llm"
-	errOnlyDuringRun = "only during initialization"
+	MaxBodyBytes      = 256 << 10 // each of a message's text and html, as a plugin gets it
+	MaxAttachmentText = 256 << 10 // a text attachment, as mail.getAttachmentText gives it
+	MaxStorageValue   = 64 << 10
+	MaxStorageTotal   = 1 << 20  // keys and values of one plugin
+	MaxLLMBytes       = 64 << 10 // llm.complete prompt and answer; llm.decide input and question text
+	MaxQuestions      = 128      // per llm.decide call: rejected beyond, never split
+	MaxFetchBody      = 1 << 20
+	maxSearch         = 50
+	defaultSearch     = 20
+	EventReceived     = "message.received"
+	EventBeforeSend   = "message.beforeSend"
+	permMailRead      = "mail:read"
+	permMailWrite     = "mail:write"
+	permLLM           = "llm"
+	errOnlyDuringRun  = "only during initialization"
 )
 
 var (
@@ -411,6 +417,21 @@ func (p *Plugin) newCtx(c *CallScope) (moejs.Value, error) {
 				}
 				return pluginMail(m), nil
 			}), nil
+		}),
+		"getAttachmentText", fn("mail.getAttachmentText", func(c *CallScope, args []moejs.Value) (moejs.Value, error) {
+			const name = "mail.getAttachmentText"
+			var id int64
+			var index int
+			if err := p.need(c, permMailRead); err != nil {
+				return undef, err
+			}
+			if err := cmp.Or(c.arg(name, moejs.Arg(args, 0), &id, "id must be a message id"),
+				c.arg(name, moejs.Arg(args, 1), &index, "index must be an attachment's position in the message's attachments")); err != nil {
+				return undef, err
+			}
+			// A card has 5 s and draws as mail opens: it does not wait for a download.
+			wait := c.inv.Kind != KindCard
+			return c.AsyncJSON(func(ctx context.Context) (any, error) { return p.h.MailAttachmentText(ctx, id, index, wait) }), nil
 		}),
 		"search", fn("mail.search", func(c *CallScope, args []moejs.Value) (moejs.Value, error) {
 			const name = "mail.search"

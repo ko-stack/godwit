@@ -1124,6 +1124,24 @@ func TestReaderReplyCreatesDraft(t *testing.T) {
 	}
 }
 
+// TestThreadSubjectNotTheBounce: a bounce that syncs before the sent mail it
+// answers does not name the conversation; the first mail a person wrote does.
+func TestThreadSubjectNotTheBounce(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	acc, base := accs[0], h.clock.Now()
+	h.put(acc, "INBOX", coretest.Msg("Mail Delivery System <mailer-daemon@example.com>", acc.Email, "Mail delivery failed: returning message to sender", "could not deliver",
+		coretest.MessageID("bounce@x"), coretest.Header("References: <o@x>"), coretest.Header("Auto-Submitted: auto-replied"), at(base, 2)))
+	h.syncNow(acc)
+	h.waitMail("the bounce", func() bool { return len(h.items()) == 1 })
+	h.put(acc, "Sent", coretest.Msg(acc.Email, "bob@example.com", "Contract", "the contract", coretest.MessageID("o@x"), at(base, 3)))
+	h.put(acc, "INBOX", coretest.Msg("bob@example.com", acc.Email, "Re: Contract", "thanks", coretest.MessageID("r@x"), coretest.InReplyTo("o@x"), at(base, 1)))
+	h.syncNow(acc)
+	h.until("one thread of three named by the sent mail", func() bool {
+		page, err := h.env.Svc.ListThreads(context.Background(), core.View{Unified: "inbox"}, "", 10)
+		return err == nil && len(page.Items) == 1 && len(h.messages(page.Items[0].ID)) == 3 && page.Items[0].Subject == "Contract"
+	})
+}
+
 func TestReaderArchive(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -2622,11 +2640,10 @@ func TestReaderAttachmentsStagedForDrag(t *testing.T) {
 	if filepath.Base(path) != "year report.pdf" {
 		t.Fatalf("staged as %q, not under its own name", filepath.Base(path))
 	}
-	if p, ok := h.app.staged[uncached.ID]; ok {
-		t.Fatalf("the uncached attachment staged at %q", p)
-	}
-	if n := svc.fetches.Load(); n != 0 {
-		t.Fatalf("opening the message fetched %d times", n)
+	// oma ehitus: kirja avamine toob manused taustal vahemällu (prefetch), et avamine ei ootaks serverit
+	h.until("the uncached attachment prefetched and staged", func() bool { return h.app.staged[uncached.ID] != "" })
+	if n := svc.fetches.Load(); n != 1 {
+		t.Fatalf("opening the message fetched %d times, want once", n)
 	}
 
 	h.openThread(other.ThreadID)

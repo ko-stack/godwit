@@ -160,6 +160,55 @@ func (a *App) stageCached(items []core.AttachmentInfo) {
 	})
 }
 
+// prefetchLimit is the largest attachment a mail's reading downloads ahead.
+const prefetchLimit = 10 << 20
+
+// prefetch downloads a read mail's attachments into the cache in the
+// background, so opening one need not wait for the server (nor for a sync
+// round holding the account), and then stages them for dragging. One mail at
+// a time, the newest first; a failure is left for the click. UI thread.
+func (a *App) prefetch(items []core.AttachmentInfo) {
+	var files []core.AttachmentInfo
+	for _, at := range items {
+		if !at.Inline && at.Size <= prefetchLimit {
+			files = append(files, at)
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	a.prefetchQ = append(a.prefetchQ, files)
+	if len(a.prefetchQ) > 20 {
+		a.prefetchQ = a.prefetchQ[1:]
+	}
+	if !a.prefetching {
+		a.prefetching = true
+		a.runPrefetch()
+	}
+}
+
+func (a *App) runPrefetch() {
+	n := len(a.prefetchQ)
+	if n == 0 {
+		a.prefetching = false
+		return
+	}
+	files := a.prefetchQ[n-1]
+	a.prefetchQ = a.prefetchQ[:n-1]
+	ids := make([]int64, len(files))
+	for i, at := range files {
+		ids[i] = at.ID
+	}
+	a.do(func(ctx context.Context) error {
+		return a.svc.FetchAttachments(ctx, ids, func(string, core.AttachmentInfo) error { return nil })
+	}, func(err error) {
+		if err == nil {
+			a.stageCached(files)
+		}
+		a.runPrefetch()
+	})
+}
+
 // cancelDownload cancels every download of attachment id, with the rest of
 // its batch: a waiting one leaves the queue, the running one's fetch stops
 // and a Save all says how many it had saved. UI thread.

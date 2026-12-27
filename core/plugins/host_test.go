@@ -70,6 +70,10 @@ func (h *fakeHost) MailGet(context.Context, int64) (MailMessage, error) {
 	h.rec("MailGet")
 	return h.msg, nil
 }
+func (h *fakeHost) MailAttachmentText(context.Context, int64, int, bool) (string, error) {
+	h.rec("MailAttachmentText")
+	return "", nil
+}
 func (h *fakeHost) MailSearch(_ context.Context, _ string, limit int) ([]MailSummary, error) {
 	h.rec("MailSearch")
 	h.mu.Lock()
@@ -354,7 +358,7 @@ func TestCtxCapabilityWhitelist(t *testing.T) {
 		return out
 	})()`)
 	assert.Equal(t, []any{"actions.register", "cards.register", "config", "llm.complete", "llm.decide",
-		"mail.createDraft", "mail.get", "mail.move", "mail.search", "mail.setFlags", "mail.updateDraft",
+		"mail.createDraft", "mail.get", "mail.getAttachmentText", "mail.move", "mail.search", "mail.setFlags", "mail.updateDraft",
 		"models.register", "net.fetch", "on", "storage.delete", "storage.get", "storage.set", "tools.register", "translators.register"}, got)
 
 	var methods []string
@@ -362,7 +366,7 @@ func TestCtxCapabilityWhitelist(t *testing.T) {
 	for i := range ht.NumMethod() {
 		methods = append(methods, ht.Method(i).Name)
 	}
-	assert.Equal(t, []string{"AuditEgress", "Fetch", "LLMComplete", "LLMDecide", "MailCreateDraft", "MailGet", "MailMove", "MailSearch",
+	assert.Equal(t, []string{"AuditEgress", "Fetch", "LLMComplete", "LLMDecide", "MailAttachmentText", "MailCreateDraft", "MailGet", "MailMove", "MailSearch",
 		"MailSetFlags", "MailUpdateDraft", "StorageDelete", "StorageGet", "StorageSet"}, methods)
 }
 

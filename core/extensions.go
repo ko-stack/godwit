@@ -524,6 +524,9 @@ func (s *Service) UninstallPlugin(ctx context.Context, name string) error {
 		return err
 	}
 	s.stopPlugin(name)
+	if _, err := s.db.Execute(ctx, "DELETE FROM settings WHERE key = ?", egressAlwaysKey(name)); err != nil {
+		return err
+	}
 	r, err := s.db.DurableExecute(ctx, "DELETE FROM plugins WHERE name = ?", name)
 	if err != nil {
 		return err

@@ -149,6 +149,11 @@ export interface FetchResponse {
 
 export interface Mail {
   get(id: number): Promise<MailMessage>
+  /**
+   * the text of the message's index-th attachment (its position in MailMessage.attachments);
+   * only text/* attachments of at most 256 KB, such as a calendar invite (text/calendar)
+   */
+  getAttachmentText(id: number, index: number): Promise<string>
   /** at most 50 results */
   search(query: string, limit?: number): Promise<MailSummary[]>
   setFlags(ids: number[], add: string[], remove: string[]): Promise<void>

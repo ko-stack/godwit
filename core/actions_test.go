@@ -130,6 +130,25 @@ func TestActionNeedsEgressApproval(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pong", res.Text)
 	assert.Equal(t, int64(1), hits.Load())
+
+	// "Allow once" is once: the next run asks again. "Always allow" is remembered
+	// for the interface's runs, not for another program's on the Local API, and
+	// uninstalling the plugin forgets it.
+	_, err = s.RunAction(t.Context(), "netty/ping", Target{Kind: "message", ID: id}, RunActionOptions{})
+	require.ErrorAs(t, err, &ea)
+	_, err = s.RunAction(t.Context(), "netty/ping", Target{Kind: "message", ID: id}, RunActionOptions{ApproveEgress: true, AlwaysEgress: true})
+	require.NoError(t, err)
+	res, err = s.RunAction(t.Context(), "netty/ping", Target{Kind: "message", ID: id}, RunActionOptions{})
+	require.NoError(t, err, "the standing approval")
+	assert.Equal(t, "pong", res.Text)
+	assert.Equal(t, int64(3), hits.Load())
+	_, err = s.RunAction(WithExternalSource(t.Context(), AuditLocalAPI), "netty/ping", Target{Kind: "message", ID: id}, RunActionOptions{})
+	require.Error(t, err, "another program does not ride the user's standing approval")
+	assert.Equal(t, int64(3), hits.Load())
+	require.NoError(t, s.UninstallPlugin(t.Context(), "netty"))
+	rows, err := s.db.Query(t.Context(), "SELECT COUNT(*) FROM settings WHERE key = ?", egressAlwaysKey("netty"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), rows.Values[0][0])
 }
 
 // An action asked over the Local API that needs the user's egress approval

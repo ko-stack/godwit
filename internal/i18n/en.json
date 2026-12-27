@@ -1077,6 +1077,7 @@
   "reader_details_reply_to": "Reply-To",
   "reader_details_to": "To",
   "reader_egress_allow": "Allow once",
+  "reader_egress_always": "Always allow",
   "reader_egress_body": "Plugin {arg1} will send data to:",
   "@reader_egress_body": {
     "placeholders": {
@@ -1187,6 +1188,14 @@
   },
   "reader_attachments_downloading": "Downloading {arg1}",
   "@reader_attachments_downloading": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_attachments_opening": "Opening {arg1}…",
+  "@reader_attachments_opening": {
     "placeholders": {
       "arg1": {
         "type": "String"

@@ -175,7 +175,9 @@ type Service struct {
 
 	uiMu       sync.Mutex              // connected RoleUI sessions and in-process UI state
 	uiSessions map[*uiSession]struct{} // live RoleUI connections (WithUISession)
-	quitStop   func()                  // the tray's 退出并停止收信 waiting for the interface to quit (StopWhenUIQuits)
+
+	prefetching sync.Map // attachment ID → true while prefetchAttachment downloads it
+	quitStop    func()   // the tray's 退出并停止收信 waiting for the interface to quit (StopWhenUIQuits)
 
 	callsMu     sync.Mutex
 	extMu       sync.Mutex        // one syncExternal at a time, and extSeen

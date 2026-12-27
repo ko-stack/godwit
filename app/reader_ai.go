@@ -438,7 +438,7 @@ func (r *reader) runMenuSkill(sk core.SkillInfo) {
 // opens in a compose window even when the reader has moved on since: an
 // action is a command, so switching mail does not cancel it as it does the
 // reader's AI work.
-func (r *reader) runAction(id, title string, msgID int64, approve bool) {
+func (r *reader) runAction(id, title string, msgID int64, approve bool, always ...bool) {
 	a, s, ctx := r.p.a, r.session, r.p.a.ctx
 	st := r.state(msgID)
 	res := &aiResult{title: title, run: &aiRun{running: true}}
@@ -446,7 +446,7 @@ func (r *reader) runAction(id, title string, msgID int64, approve bool) {
 	var out core.ActionResult
 	var doc richtext.Doc
 	a.do(func(context.Context) (err error) {
-		out, err = a.svc.RunAction(ctx, id, core.Target{Kind: "message", ID: msgID}, core.RunActionOptions{ApproveEgress: approve})
+		out, err = a.svc.RunAction(ctx, id, core.Target{Kind: "message", ID: msgID}, core.RunActionOptions{ApproveEgress: approve, AlwaysEgress: approve && len(always) > 0 && always[0]})
 		if err == nil && out.HTML != "" {
 			doc, _ = richtext.FromMailHTML(out.HTML, richtext.DefaultLimits) // the Service sanitized it
 		}
@@ -1450,6 +1450,11 @@ func (r *reader) egressDialog() {
 		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
 			defer live.Bump()
 			r.egressDlg = false
+		})
+		kit.Button(i18n.T("reader.egress.always"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
+			r.egressDlg = false
+			r.runAction(ask.id, ask.title, ask.msgID, true, true)
 		})
 		kit.Button(i18n.T("reader.egress.allow"), kit.ButtonOpts{}).OnClick(func() {
 			defer live.Bump()

@@ -90,6 +90,53 @@ func TestReadOnlyInvocationCannotWrite(t *testing.T) {
 	assert.Equal(t, `\Seen`, rows.Values[0][0])
 }
 
+// TestCtxMailAttachmentText: a plugin with mail:read gets a text attachment's
+// content by its position in the message's attachments (a calendar invite),
+// and no binary one, none past the list, and none without the permission.
+func TestCtxMailAttachmentText(t *testing.T) {
+	s := newMailContextService(t)
+	id := addMessage(t, s, "Invite", "Bob <bob@x>", "see the invite", "", 1_700_000_000)
+	dir := t.TempDir()
+	ics := "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u@x\r\nSUMMARY:Kohtumine õues\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	for i, a := range []struct{ name, ctype, body string }{
+		{"invite.ics", "text/calendar", ics},
+		{"logo.png", "image/png", "\x89PNG"},
+		{"latin1.txt", "text/plain", "caf\xe9"},
+	} {
+		path := filepath.Join(dir, a.name)
+		require.NoError(t, os.WriteFile(path, []byte(a.body), 0o600))
+		_, err := s.db.Execute(t.Context(), "INSERT INTO attachments(message_id, part, filename, content_type, size, inline, cache_path) VALUES (?, ?, ?, ?, ?, 0, ?)",
+			id, fmt.Sprint(i+2), a.name, a.ctype, len(a.body), path)
+		require.NoError(t, err)
+	}
+	startTestPlugin(t, s, "reader", `{"mail":["read"]}`, stashCtx)
+	startTestPlugin(t, s, "blind", `{}`, stashCtx)
+
+	got, err := evalPlugin(t, s, "reader", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 0)`, id))
+	require.NoError(t, err)
+	assert.Equal(t, ics, got)
+	_, err = evalPlugin(t, s, "reader", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 1)`, id))
+	require.ErrorContains(t, err, "not text")
+	_, err = evalPlugin(t, s, "reader", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 2)`, id))
+	require.ErrorContains(t, err, "not UTF-8")
+	_, err = evalPlugin(t, s, "reader", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 3)`, id))
+	require.ErrorContains(t, err, "no attachment 3")
+	// A card does not wait for a download: a cached attachment it gets, one not
+	// on this device is "not downloaded yet" while the host fetches it.
+	card := plugins.Invocation{ID: "c1", Kind: plugins.KindCard}
+	got, err = evalPlugin(t, s, "reader", card, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 0)`, id))
+	require.NoError(t, err)
+	assert.Equal(t, ics, got)
+	_, err = s.db.Execute(t.Context(), "INSERT INTO attachments(message_id, part, filename, content_type, size, inline, cache_path) VALUES (?, '9', 'later.ics', 'text/calendar', 10, 0, '')", id)
+	require.NoError(t, err)
+	_, err = evalPlugin(t, s, "reader", card, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 3)`, id))
+	require.ErrorContains(t, err, "not downloaded yet")
+	_, err = evalPlugin(t, s, "reader", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 4)`, id))
+	require.ErrorContains(t, err, "no attachment 4")
+	_, err = evalPlugin(t, s, "blind", toolRead, fmt.Sprintf(`ctx.mail.getAttachmentText(%d, 0)`, id))
+	require.ErrorContains(t, err, "permission denied: mail:read")
+}
+
 func TestCtxMailGetFromDatabase(t *testing.T) {
 	s := newMailContextService(t)
 	id := addMessage(t, s, "Hi", "Bob <bob@x>", "hello", `<p onclick="x()">hello <b>there</b></p>`, 1_700_000_000)

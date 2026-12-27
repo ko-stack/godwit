@@ -92,7 +92,72 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 	if err := s.fillThreads(ctx, page.Items, sc.messages("m")); err != nil { // counts, snippet and people of the mail in the scope
 		return ThreadPage{}, err
 	}
+	if err := s.sentRecipients(ctx, page.Items, v.FolderID, sc.messages("m")); err != nil {
+		return ThreadPage{}, err
+	}
 	return page, nil
+}
+
+// sentRecipients names the conversations of a Sent folder by who the mail in
+// it went to, newest first, not by its sender: there that is the user on every
+// row. A folder of any other role leaves items as they are.
+func (s *Service) sentRecipients(ctx context.Context, items []ThreadSummary, folderID int64, only string) error {
+	if len(items) == 0 || folderID == 0 {
+		return nil
+	}
+	role, err := s.db.Query(ctx, "SELECT COALESCE(NULLIF(role_override, ''), role, '') FROM folders WHERE id = ?", folderID)
+	if err != nil || len(role.Values) == 0 || store.Str(role.Values[0][0]) != "sent" {
+		return err
+	}
+	idx := map[int64]int{}
+	args := make([]any, 0, len(items)+1)
+	for i, t := range items {
+		idx[t.ID] = i
+		args = append(args, t.ID)
+	}
+	rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs FROM messages m WHERE m.thread_id IN ("+placeholders(len(items))+") AND "+
+		shownIn("(?)")+" AND "+notPurgedCond+" AND "+only+" ORDER BY m.date DESC, m.id DESC", append(args, folderID)...)
+	if err != nil {
+		return err
+	}
+	tos := map[int64][]string{}
+	var all, bare []string
+	for _, r := range rows.Values {
+		tid := store.Int(r[0])
+		for _, to := range jsonList(store.Str(r[1])) {
+			tos[tid] = append(tos[tid], to)
+			all = append(all, to)
+			if explicitHeaderName(to) == "" {
+				if k := gomail.AddrKey(to); k != "" && !slices.Contains(bare, k) {
+					bare = append(bare, k)
+				}
+			}
+		}
+	}
+	book, err := s.addressBookNames(ctx, bare)
+	if err != nil {
+		return err
+	}
+	sl, err := s.simpleLoginPeople(ctx, all) // mail sent from an alias went to reverse aliases (ADR 0053)
+	if err != nil {
+		return err
+	}
+	for tid, list := range tos {
+		var names []string
+		for _, to := range list {
+			name := cmp.Or(simpleLoginName(sl, to), explicitHeaderName(to))
+			if name == "" {
+				name = cmp.Or(book[gomail.AddrKey(to)], displayName(to))
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			items[idx[tid]].Participants = names
+		}
+	}
+	return nil
 }
 
 // listThreadsQuery is ListThreads's query of a view by viewCond alone (no

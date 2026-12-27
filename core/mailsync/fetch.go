@@ -955,7 +955,7 @@ func tidyThreadsOf(tids []int64) []sqlite.Statement {
 	}}
 	for _, t := range tids {
 		out = append(out, sqlite.Statement{
-			SQL:  "UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id) WHERE id = ?",
+			SQL:  refreshThread + " WHERE id = ?",
 			Args: []any{t},
 		})
 	}

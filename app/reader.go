@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"math"
 	"net/mail"
@@ -635,6 +636,7 @@ func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
 		r.loadUnsubscribe(id)
 		r.loadOpenPGP(id)
 		a.stageCached(b.msg.Attachments)
+		a.prefetch(b.msg.Attachments)
 	})
 }
 
@@ -1058,6 +1060,8 @@ func fileURL(path string) string {
 // removes the copies.
 func (a *App) openAttachment(att core.AttachmentInfo) {
 	plat := a.plat
+	a.toast(i18n.Tf("reader.attachments.opening", att.Name())) // the click shows at once: the fetch may wait for a sync round
+	t0 := time.Now()
 	a.download(downloadOpen, nil, []core.AttachmentInfo{att}, func(ctx context.Context) error {
 		var dst string
 		err := a.svc.FetchAttachments(ctx, []int64{att.ID}, func(src string, _ core.AttachmentInfo) error {
@@ -1071,7 +1075,10 @@ func (a *App) openAttachment(att core.AttachmentInfo) {
 		if err != nil {
 			return err
 		}
-		return plat.OpenPath(dst)
+		t1 := time.Now()
+		err = plat.OpenPath(dst)
+		slog.Info("attachment opened", "id", att.ID, "size", att.Size, "fetch_ms", t1.Sub(t0).Milliseconds(), "open_ms", time.Since(t1).Milliseconds())
+		return err
 	}, a.toastErr)
 }
 

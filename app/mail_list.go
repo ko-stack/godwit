@@ -2546,6 +2546,23 @@ func (p *mailPage) folderLine(it mailItem) string {
 	return folderName(f)
 }
 
+// rowWho is who a list row is with: of a message in Sent, who it went to (a
+// thread in Sent is named so by ListThreads), else its sender.
+func (p *mailPage) rowWho(it mailItem) string {
+	if !it.Thread {
+		if f, ok := p.folder(it.Msg.FolderID); ok && f.Role == "sent" && len(it.Msg.To) > 0 {
+			names := make([]string, 0, len(it.Msg.To))
+			for _, to := range it.Msg.To {
+				if n := displayName(to); !slices.Contains(names, n) {
+					names = append(names, n)
+				}
+			}
+			return strings.Join(names, ", ")
+		}
+	}
+	return it.Who
+}
+
 // resultWho is the sender of a result; of mail sent, who it went to.
 func (p *mailPage) resultWho(it mailItem) string {
 	if f, ok := p.folder(it.Msg.FolderID); ok && f.Role == "sent" && len(it.Msg.To) > 0 {
@@ -2863,7 +2880,8 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 	}
 	col := ui.Column().Group().Style(style.Padding(th.Space(2.5), th.Space(2)))
 	return col.Children(func() {
-		withAvatarUnread(it.Who, p.itemAvatar(it), it.Unread, func() {
+		name := p.rowWho(it)
+		withAvatarUnread(name, p.itemAvatar(it), it.Unread, func() {
 			subject := it.Subject
 			if subject == "" {
 				subject = i18n.T("mail.no_subject")
@@ -2871,7 +2889,7 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 			subjectFirst := p.a.settings.ListRowOrder == core.ListRowSubject
 			// who is who the mail is with, its count and security mark: the line's lead, or its second line.
 			who := func(weight style.Weight) {
-				ui.Text(it.Who).Style(style.FontWeight(it.rowWeight(weight)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
+				ui.Text(name).Style(style.FontWeight(it.rowWeight(weight)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
 				if it.Thread && it.Count > 1 { // how many messages the conversation holds, a plain count as the sidebar's
 					kit.Text(strconv.Itoa(it.Count), small).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Label(i18n.Tf("reader.thread_count", it.Count))
 				}

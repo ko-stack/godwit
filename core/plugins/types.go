@@ -144,6 +144,7 @@ var (
 	ErrMemoryLimit = errors.New("plugin: memory limit exceeded")
 	ErrClosed      = errors.New("plugin: closed")
 	ErrTooLarge    = errors.New("plugin: data too large")
+	ErrNotReady    = errors.New("plugin: attachment is not downloaded yet")
 )
 
 // PermissionError is a ctx API call the manifest or the invocation does not

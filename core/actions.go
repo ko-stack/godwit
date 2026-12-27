@@ -15,6 +15,7 @@ import (
 	"github.com/godwit-email/godwit/core/gateway"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/plugins"
+	"github.com/godwit-email/godwit/core/store"
 )
 
 // ActionInfo is an action a running plugin registered; ID is <plugin>/<id>.
@@ -28,6 +29,21 @@ type RunActionOptions struct {
 	// ApproveEgress is the user's approval of the plugin's declared hosts
 	// (EgressApprovalRequired) for this one run.
 	ApproveEgress bool
+	// AlwaysEgress, with ApproveEgress, also remembers the approval: later runs
+	// of this plugin's actions do not ask, while its permissions (the hosts
+	// among them) stay as approved. Uninstalling the plugin forgets it.
+	AlwaysEgress bool
+}
+
+// egressAlwaysKey is the settings row that holds the permission hash a
+// plugin's standing egress approval (RunActionOptions.AlwaysEgress) was given for.
+func egressAlwaysKey(plugin string) string { return "plugin_egress_always:" + plugin }
+
+// egressAlways reports whether the user approved plugin's egress for good
+// under exactly these permissions; a read failure counts as not approved.
+func (s *Service) egressAlways(ctx context.Context, plugin, permHash string) bool {
+	rows, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = ?", egressAlwaysKey(plugin))
+	return err == nil && len(rows.Values) > 0 && permHash != "" && store.Str(rows.Values[0][0]) == permHash
 }
 
 // ActionResult is what an action returned: text, HTML sanitized for reading,
@@ -177,8 +193,22 @@ func (s *Service) RunAction(ctx context.Context, id string, t Target, opts RunAc
 			return ActionResult{}, err
 		}
 	}
+	// The standing approval is the user's, given and used in Godwit's own
+	// interface: another program on the Local API neither sets nor rides it.
+	_, external := ctx.Value(externalSourceKey{}).(string)
+	fromUI := !external || uiSessionFromContext(ctx) != nil
+	opts.AlwaysEgress = opts.AlwaysEgress && opts.ApproveEgress && fromUI
+	if needsApproval && !opts.ApproveEgress && fromUI && s.egressAlways(ctx, name, pc.row.permHash) {
+		opts.ApproveEgress = true // the standing approval; the run is audited as any approved one
+	}
 	if needsApproval && !opts.ApproveEgress {
 		return ActionResult{}, &EgressApprovalRequired{Plugin: name, Hosts: hosts}
+	}
+	if needsApproval && opts.AlwaysEgress {
+		if _, err := s.db.Execute(ctx, "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			egressAlwaysKey(name), pc.row.permHash); err != nil {
+			return ActionResult{}, err
+		}
 	}
 	inv := plugins.Invocation{ID: "action:" + rand.Text(), Kind: plugins.KindAction,
 		Write: slices.Contains(m.Permissions.Mail, "write"), EgressHosts: hosts, Config: pc.host.snapshot(),

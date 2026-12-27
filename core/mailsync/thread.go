@@ -187,6 +187,19 @@ func threadTail(accountID, folderID int64, ref string, ids []string) []sqlite.St
 	return threadTailOf(accountID, "(SELECT message_id FROM message_locations WHERE folder_id = ? AND server_ref = ?)", []any{folderID, ref}, ids)
 }
 
+// refreshThread recomputes what a thread's row says of its messages: last_date,
+// and the subject. A thread is created with the subject of whichever message
+// synced first, which may be a bounce from the inbox that arrived before the
+// Sent copy it answers. So the subject is that of the first message synced
+// that no program sent on its own (Auto-Submitted), one that starts the
+// thread (answers nothing) before one that answers; else of the first synced.
+const refreshThread = `UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id),
+	subject = COALESCE(
+		(SELECT m.subject FROM messages m WHERE m.thread_id = threads.id AND lower(COALESCE(m.auto_submitted, '')) IN ('', 'no')
+			ORDER BY COALESCE(m.in_reply_to, '') != '' OR COALESCE(m.refs, '') NOT IN ('', '[]', 'null'), m.id LIMIT 1),
+		(SELECT m.subject FROM messages m WHERE m.thread_id = threads.id ORDER BY m.id LIMIT 1),
+		subject)`
+
 // threadTailOf is threadTail for the message that the SQL expression msg, with args, is.
 func threadTailOf(accountID int64, msg string, args []any, ids []string) []sqlite.Statement {
 	tid := "(SELECT thread_id FROM messages WHERE id = " + msg + ")"
@@ -199,7 +212,7 @@ func threadTailOf(accountID int64, msg string, args []any, ids []string) []sqlit
 		})
 	}
 	return append(out, sqlite.Statement{
-		SQL:  "UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id) WHERE id = " + tid,
+		SQL:  refreshThread + " WHERE id = " + tid,
 		Args: args,
 	})
 }

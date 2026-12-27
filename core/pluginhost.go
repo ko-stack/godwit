@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	netmail "net/mail"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
+	"unicode/utf8"
 
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/ai/mask"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/gateway"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/plugins"
@@ -142,6 +147,85 @@ func (s *Service) pluginMail(ctx context.Context, id int64) (plugins.MailMessage
 		out.Attachments = append(out.Attachments, plugins.AttachmentMeta{Name: a.Filename, Type: a.ContentType, Size: int64(a.Size)})
 	}
 	return out, nil
+}
+
+// MailAttachmentText reads a text attachment (a calendar invite, a vCard, a
+// CSV) for a plugin, downloading it first if it is not cached. Only text/*
+// of at most plugins.MaxAttachmentText bytes and valid UTF-8: a plugin gets no
+// binary files this way. With wait false (a card), one not cached is
+// plugins.ErrNotReady and downloads in the background (prefetchAttachment).
+func (h *pluginHost) MailAttachmentText(ctx context.Context, id int64, index int, wait bool) (out string, err error) {
+	err = h.do(ctx, func(ctx context.Context) error {
+		if err := h.s.markHoldsMail(ctx, h.name); err != nil {
+			return err
+		}
+		m, err := h.s.mailForModel(ctx, id)
+		if err != nil {
+			return err
+		}
+		if index < 0 || index >= len(m.Attachments) {
+			return fmt.Errorf("message %d has no attachment %d", id, index)
+		}
+		a := m.Attachments[index]
+		if !strings.HasPrefix(strings.ToLower(a.ContentType), "text/") {
+			return fmt.Errorf("attachment %d is %s, not text", index, a.ContentType)
+		}
+		if a.Size > plugins.MaxAttachmentText {
+			return plugins.ErrTooLarge
+		}
+		if !wait {
+			row, err := h.s.loadAttachment(ctx, a.ID)
+			if err != nil {
+				return err
+			}
+			if _, ok, err := h.s.cached(ctx, row); err != nil {
+				return err
+			} else if !ok {
+				h.s.prefetchAttachment(a.ID)
+				return plugins.ErrNotReady
+			}
+		}
+		path, _, err := h.s.GetAttachment(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, plugins.MaxAttachmentText+1))
+		if err != nil {
+			return err
+		}
+		if len(data) > plugins.MaxAttachmentText {
+			return plugins.ErrTooLarge
+		}
+		if !utf8.Valid(data) {
+			return fmt.Errorf("attachment %d is not UTF-8 text", index)
+		}
+		out = string(data)
+		return nil
+	})
+	return out, err
+}
+
+// prefetchAttachment downloads attachment id in the background, once at a
+// time, for a card that could not wait for it, and then has the open mail's
+// plugin cards read again (PluginsChanged). A failure is left for the next
+// time the card asks.
+func (s *Service) prefetchAttachment(id int64) {
+	if _, busy := s.prefetching.LoadOrStore(id, true); busy {
+		return
+	}
+	go func() {
+		defer s.prefetching.Delete(id)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, _, err := s.GetAttachment(ctx, id); err == nil {
+			s.bus.Publish(events.Event{Type: events.PluginsChanged})
+		}
+	}()
 }
 
 func (h *pluginHost) MailSearch(ctx context.Context, q string, limit int) (out []plugins.MailSummary, err error) {

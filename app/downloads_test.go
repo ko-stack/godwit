@@ -59,6 +59,7 @@ func openWithAttachments(t *testing.T, names ...string) (*harness, []core.Attach
 	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Files", "attached", opts...))
 	h.openThread(m.ThreadID)
 	h.see(names[0])
+	h.until("the files downloaded ahead", func() bool { return !h.app.prefetching })
 	full, err := h.env.Svc.GetMessage(context.Background(), m.ID, false)
 	if err != nil || len(full.Attachments) != len(names) {
 		t.Fatalf("attachments %+v, %v", full.Attachments, err)

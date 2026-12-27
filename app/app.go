@@ -357,6 +357,10 @@ type App struct {
 	// staged is each cached attachment's copy under its own name, by ID, in a
 	// tempDir: a chip drags it out (stageCached). UI thread.
 	staged map[int64]string
+	// prefetchQ is the attachments of the mails read lately still to reach the
+	// cache, the newest mail last; prefetching says its worker runs (prefetch). UI thread.
+	prefetchQ   [][]core.AttachmentInfo
+	prefetching bool
 
 	tempMu   sync.Mutex
 	tempDirs []string // made by tempDir; Close removes them

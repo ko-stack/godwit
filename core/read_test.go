@@ -1207,3 +1207,22 @@ func TestThreadReplyTargetOnlyForwards(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, th.ReplyTarget)
 }
+
+// A Sent folder's conversations are named by who the mail went to, not by
+// the user, who sent every one of them; other folders keep their senders.
+func TestSentListsRecipients(t *testing.T) {
+	e := newSyncEnv(t)
+	e.put(t, "INBOX", eml("o@x", "Bob <bob@example.com>", "alice@example.com", "plan", "Mon, 05 Oct 2026 09:00:00 +0000", "q"))
+	e.put(t, "Sent", eml("r@x", "Alice <alice@example.com>", "Bob <bob@example.com>", "Re: plan", "Mon, 05 Oct 2026 10:00:00 +0000", "a", "In-Reply-To: <o@x>"))
+	e.put(t, "Sent", eml("n@x", "Alice <alice@example.com>", "Carol <carol@example.com>, dan@example.com", "new", "Tue, 06 Oct 2026 10:00:00 +0000", "b"))
+	e.sync(t)
+	sent, err := e.s.ListThreads(bg, View{FolderID: e.folderID(t, "Sent")}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, sent.Items, 2)
+	assert.Equal(t, []string{"Carol", "dan@example.com"}, sent.Items[0].Participants)
+	assert.Equal(t, []string{"Bob"}, sent.Items[1].Participants)
+	in, err := e.s.ListThreads(bg, e.inboxView(t), "", 50)
+	require.NoError(t, err)
+	require.Len(t, in.Items, 1)
+	assert.Equal(t, []string{"Alice", "Bob"}, in.Items[0].Participants)
+}
